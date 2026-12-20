@@ -154,29 +154,12 @@ button { cursor: pointer; }
 </head>
 <body>
 
-<!-- ===== หน้าเข้าสู่ระบบ ===== -->
-<main class="login" id="loginView" hidden>
-  <form class="login-card" id="loginForm">
-    <h1 id="loginTitle">แผงควบคุมฟาร์ม</h1>
-    <p>กรอกรหัสผ่านเพื่อเปิดใช้การควบคุมอุปกรณ์</p>
-    <label class="field">
-      <span>รหัสผ่าน</span>
-      <input type="password" id="pw" autocomplete="current-password" required>
-    </label>
-    <label class="check"><input type="checkbox" id="remember"> จำรหัสผ่านบนเครื่องนี้</label>
-    <button class="btn-main" id="loginBtn" type="submit">เข้าสู่ระบบ</button>
-    <button class="link-btn" id="backToDashboard" type="button">กลับไปดูข้อมูล</button>
-    <p class="error" id="loginError" role="alert"></p>
-  </form>
-</main>
-
 <!-- ===== หน้าแผงควบคุม ===== -->
 <div class="app" id="appView" hidden>
   <header class="top">
     <h1 id="farmName">ฟาร์มของฉัน</h1>
     <div class="top-right">
       <span class="pill" id="boardPill"><i></i><span id="boardText">กำลังตรวจสอบ</span></span>
-      <button class="link-btn" id="logout" type="button">ออกจากระบบ</button>
     </div>
   </header>
 
@@ -233,8 +216,6 @@ const CFG = {
 
 /* ============ ตัวช่วย ============ */
 const $ = id => document.getElementById(id);
-const store = { get: k => { try { return localStorage.getItem(k) || sessionStorage.getItem(k); } catch { return null; } } };
-let password = "";
 let hours = 24;
 let chart = null;
 let busy = new Set();
@@ -279,53 +260,13 @@ const clamp01 = x => Math.min(1, Math.max(0, x));
 const clock = ts => new Date(ts).toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit" });
 
 /* ============ เข้าสู่ระบบ / ออก ============ */
-function showLogin() {
-  clearInterval(timer);
-  $("appView").hidden = true;
-  $("loginView").hidden = false;
-  $("pw").focus();
-}
 function showApp() {
-  $("loginView").hidden = true;
   $("appView").hidden = false;
-  $("logout").textContent = password ? "ล็อกการควบคุม" : "ปลดล็อกควบคุม";
-  $("controlHint").textContent = password
-    ? "เลือกเปิดหรือปิดแต่ละอุปกรณ์ บอร์ดจะรับคำสั่งในรอบถัดไป"
-    : "กดปลดล็อกควบคุมด้านบนเพื่อเปิดหรือปิดอุปกรณ์";
+  $("controlHint").textContent = "เลือกเปิดหรือปิดแต่ละอุปกรณ์";
   refresh();
   clearInterval(timer);
   timer = setInterval(() => { if (!document.hidden) refresh(); }, CFG.REFRESH_MS);
 }
-function logout() {
-  try { localStorage.removeItem("farmPw"); sessionStorage.removeItem("farmPw"); } catch {}
-  password = ""; lastData = null;
-  $("pw").value = "";
-  showApp();
-}
-
-$("backToDashboard").addEventListener("click", showApp);
-
-$("loginForm").addEventListener("submit", async e => {
-  e.preventDefault();
-  const btn = $("loginBtn"), err = $("loginError");
-  err.textContent = ""; btn.disabled = true; btn.textContent = "กำลังตรวจสอบ";
-  try {
-    const pw = $("pw").value;
-    const d = await api({ action: "auth", pw });
-    if (d.error === "auth") { err.textContent = "รหัสผ่านไม่ถูกต้อง ลองกรอกใหม่อีกครั้ง"; return; }
-    if (!d.ok) { err.textContent = "ระบบหลังบ้านมีปัญหา ลองใหม่อีกครั้ง"; return; }
-    password = pw;
-    try {
-      (  $("remember").checked ? localStorage : sessionStorage ).setItem("farmPw", pw);
-    } catch {}
-    showApp();
-  } catch {
-    err.textContent = "เชื่อมต่อไม่ได้ ตรวจสอบอินเทอร์เน็ตแล้วลองใหม่";
-  } finally {
-    btn.disabled = false; btn.textContent = "เข้าสู่ระบบ";
-  }
-});
-$("logout").addEventListener("click", () => password ? logout() : showLogin());
 
 /* ============ โหลดและแสดงผล ============ */
 async function refresh() {
@@ -488,7 +429,7 @@ function renderSwitches(relay) {
     name.append(el("span", "", r.name));
     const edit = el("button", "edit", "แก้ชื่อ");
     edit.type = "button";
-    edit.disabled = !password;
+    edit.disabled = !lastData;
     edit.setAttribute("aria-label", "แก้ชื่อของ " + r.name);
     edit.addEventListener("click", () => renameChannel(ch, r.name));
     name.append(edit);
@@ -505,7 +446,7 @@ function renderSwitches(relay) {
       button.dataset.state = state;
       button.setAttribute("aria-label", label + " " + r.name);
       button.setAttribute("aria-pressed", String(r.state === state));
-      button.disabled = !password || !lastData || busy.has(ch);
+      button.disabled = !lastData || busy.has(ch);
       button.addEventListener("click", () => setRelay(ch, state));
       actions.append(button);
     });
@@ -515,13 +456,12 @@ function renderSwitches(relay) {
 }
 
 async function setRelay(ch, state) {
-  if (!password || !lastData || busy.has(ch)) return;
+  if (!lastData || busy.has(ch)) return;
   busy.add(ch);
   ++refreshVersion;
   renderSwitches(lastData.relay);
   try {
-    const d = await api({ action: "set", pw: password, ch, state });
-    if (d.error === "auth") { logout(); toast("กรุณาปลดล็อกการควบคุมอีกครั้ง"); return; }
+    const d = await api({ action: "set", ch, state });
     if (!d.ok || Number(d.ch) !== ch || d.state !== state) throw new Error(d.error || "response");
     ++refreshVersion;
     if (!lastData) return;
@@ -540,8 +480,7 @@ async function renameChannel(ch, current) {
   const name = (window.prompt("ตั้งชื่อช่องที่ " + ch, current) || "").trim();
   if (!name || name === current) return;
   try {
-    const d = await api({ action: "rename", pw: password, ch, name });
-    if (d.error === "auth") { logout(); toast("กรุณาปลดล็อกการควบคุมอีกครั้ง"); return; }
+    const d = await api({ action: "rename", ch, name });
     if (d.error) throw new Error(d.error);
     if (lastData) {
       lastData.relay[ch - 1].name = name.slice(0, 30);
@@ -565,18 +504,7 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden) refr
 document.title = CFG.FARM_NAME;
 renderSwitches(defaultRelays);
 $("farmName").textContent = CFG.FARM_NAME;
-$("loginTitle").textContent = CFG.FARM_NAME;
-const saved = store.get("farmPw");
 showApp();
-if (saved) {
-  api({ action: "auth", pw: saved }).then(d => {
-    if (d.ok) {
-      password = saved;
-      if (lastData) renderSwitches(lastData.relay);
-      showApp();
-    }
-  }).catch(() => {});
-}
 </script>
 </body>
 </html>
